@@ -17,6 +17,53 @@ subido es `4fdbc8a` (2026-10-07).
 
 ---
 
+### 2026-11-12
+
+Una persona no podía subir un archivo de más de 60 MB: le salía "La subida se
+interrumpió. Revisa tu conexión". La pregunta era si había algún tiempo límite
+definido en el código. **No lo había**, y lo que apareció fue otra cosa.
+
+#### El mensaje de error mandaba a mirar donde no era
+
+| Antes | Ahora |
+|---|---|
+| Cualquier respuesta no-2xx del bucket se rechazaba con un error **sin el estado**, y caía en el mismo `catch` que un corte de red. El bucket contestaba rechazando el archivo y la persona leía "revisa tu conexión". | El error viaja con su estado y su cuerpo. 413 explica que el tope lo pone el bucket y no la aplicación; 403 que el permiso venció; cualquier otro caso dice el estado y la respuesta literal. Un corte de red real sigue hablando de la conexión, porque ahí sí corresponde. |
+
+#### Los límites que sí existen, medidos
+
+| Límite | Valor | ¿Explicaba el fallo? |
+|---|---|---|
+| Vida de la URL firmada | 3 horas | No: con 60 MB habría que bajar de 46 kbps |
+| Token de confirmación | 3 horas | No |
+| Tamaño que valida la app | 1024 MB | No |
+| Timeout del `XMLHttpRequest` | ninguno definido | No |
+| `gunicorn --timeout 120` | 120 s | No aplica: el archivo no pasa por Django |
+
+**El tope efectivo lo pone Supabase Storage**, en dos números encadenados (el
+`file_size_limit` del bucket y el techo del plan, que lo acota), los dos fuera
+del repositorio. El caso era un tope de 50 MB que cayó al vencer la suscripción
+del proyecto y volvió a subir al reactivarla.
+
+Comprobado por el camino real (`firmar_subida` + PUT firmado): 5, 40, 49, 51,
+55, 60 (dos veces), 65 y 80 MB entraron todos con HTTP 200. Los objetos de
+prueba se borraron y se verificó que el bucket quedó sin ninguno.
+
+#### Dos cosas que quedaron sin establecer, y están escritas como tales
+
+- **Qué restauró el valor**: la reactivación, su propagación tardía o un cambio
+  a mano. No se vio el sistema en el estado que falla, así que no se puede
+  decidir, y la acción preventiva depende de cuál fuera.
+- **Hay algo intermitente además del tope.** Un primer intento de 60 MB se
+  cortó solo y minutos después 60 MB pasó dos veces sin que cambiara nada.
+  `subidas.js` hace un solo PUT, sin multipart, troceado ni reintento: si
+  vuelven a reportar subidas cortadas con archivos grandes, la salida es subir
+  por partes.
+
+El arreglo del mensaje, conviene decirlo, **no habría diagnosticado este
+incidente**: el rechazo por tamaño llegó como conexión cortada, sin estado HTTP,
+así que habría caído en la rama que habla de la conexión. Sirve para los
+rechazos con respuesta, que antes se disfrazaban todos de problema de red.
+
 ### 2026-10-26
 
 Revisión de seguridad de los cambios de ayer frente a los datos de producción, y

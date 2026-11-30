@@ -1010,6 +1010,31 @@ para cómo se midieron y qué se cambió.
   directorio actual no es la causa, y buscar por ahí hace perder el tiempo.
 - Borrar una `CuentaEntrega` por el ORM falla (`RevisionCuentaCobro.asignacion`
   es `PROTECT`); usar `TRUNCATE cuentas_de_cobro_cuentaentrega CASCADE`.
+- **El tope de tamaño por archivo NO lo pone esta aplicación.** `validadores`
+  valida 1024 MB y la URL firmada vive 3 horas, pero el límite efectivo lo fija
+  **Supabase Storage**, en dos números encadenados: el `file_size_limit` del
+  bucket y el techo del plan, que lo acota. Manda el de arriba. Son valores que
+  viven fuera del repositorio y **se desincronizan sin que nada avise**.
+- **Un rechazo por tamaño de Supabase puede llegar como CORTE DE CONEXIÓN, no
+  como 413.** Eso es lo que hizo que el diagnóstico apuntara al sitio
+  equivocado: el navegador no recibe respuesta HTTP, así que parece un problema
+  de red del usuario. Si alguien reporta "la subida se interrumpió" con un
+  archivo grande, **mirar primero el tope del bucket**, no la conexión. El
+  límite solo se lee en el panel (Storage → bucket → Configuration): la clave
+  S3 no sirve para la API de Storage (devuelve `Invalid Compact JWS`) y la API
+  de S3 no expone esa configuración.
+- **Medido el 2026-11-12** por el camino real (`firmar_subida` + PUT firmado):
+  5, 40, 49, 51, 55, 60 (dos veces), 65 y 80 MB entraron todos con HTTP 200. El
+  caso que lo motivó era un tope de 50 MB que cayó al vencer la suscripción del
+  proyecto; al reactivarla volvió a subir. **No quedó establecido** si el valor
+  lo restauró la reactivación, si tardó en propagarse o si alguien lo cambió a
+  mano: no se vio el sistema en el estado que falla.
+- **Hay algo intermitente además del tope, y conviene no olvidarlo.** Un primer
+  intento de 60 MB se cortó solo (`WinError 10053`) y minutos después 60 MB pasó
+  dos veces sin que cambiara nada. `subidas.js` hace **un solo PUT**, sin
+  multipart, sin troceado y sin reintento. Si vuelven a reportar subidas
+  cortadas con archivos grandes, la salida es subir por partes, y eso es trabajo
+  de verdad, no un ajuste.
 
 ### Trampas de Alpine (costaron tres intentos fallidos el 2026-10-06)
 

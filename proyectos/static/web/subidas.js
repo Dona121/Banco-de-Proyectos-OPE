@@ -177,9 +177,7 @@ document.addEventListener("alpine:init", () => {
         await this.enviarAlBucket(permiso);
       } catch (e) {
         if (e && e.message === "cancelado") return; // el estado ya lo puso cancelar()
-        return this.fallar(
-          "La subida se interrumpió. Revisa tu conexión y vuelve a intentarlo."
-        );
+        return this.fallar(this.motivoDelBucket(e));
       }
 
       // 3. Confirmar: el servidor verifica que el archivo llegó y crea el registro.
@@ -201,6 +199,34 @@ document.addEventListener("alpine:init", () => {
       window.location.reload();
     },
 
+    motivoDelBucket(e) {
+      // Sin estado es un fallo de transporte de verdad (el navegador no llegó a
+      // recibir respuesta): ahí sí procede hablar de la conexión.
+      if (!e || !e.estado) {
+        return "La subida se interrumpió. Revisa tu conexión y vuelve a intentarlo.";
+      }
+      // 413 es inequívoco: el almacenamiento tiene su PROPIO tope de tamaño,
+      // independiente del que valida esta aplicación, y lo fija el bucket.
+      if (e.estado === 413) {
+        return (
+          "El almacenamiento rechazó el archivo por tamaño. El tope lo pone el " +
+          "bucket, no esta aplicación: hay que subirlo en el panel de Supabase " +
+          "o enviar el archivo comprimido o partido."
+        );
+      }
+      if (e.estado === 403) {
+        return (
+          "El almacenamiento rechazó el permiso de subida (403). Si tardaste " +
+          "mucho en elegir el archivo, vuelve a intentarlo; si sigue, avisa a " +
+          "soporte con esta hora."
+        );
+      }
+      // Cualquier otro caso: se dice el estado y lo que contestó, que es lo que
+      // permite diagnosticarlo sin tener que reproducirlo.
+      const detalle = e.cuerpo ? ` Respuesta: ${e.cuerpo}` : "";
+      return `El almacenamiento rechazó la subida (HTTP ${e.estado}).${detalle}`;
+    },
+
     enviarAlBucket(permiso) {
       return new Promise((resolver, rechazar) => {
         const peticion = new XMLHttpRequest();
@@ -212,11 +238,18 @@ document.addEventListener("alpine:init", () => {
             this.porcentaje = Math.round((evento.loaded / evento.total) * 100);
           }
         });
-        peticion.addEventListener("load", () =>
-          peticion.status >= 200 && peticion.status < 300
-            ? resolver()
-            : rechazar(new Error(`HTTP ${peticion.status}`))
-        );
+        // Un rechazo del bucket NO es un corte de red, y antes se reportaban
+        // igual: el error se tragaba el estado y el usuario leía "revisa tu
+        // conexión" cuando el bucket había contestado, por ejemplo, que el
+        // archivo pasa de su propio límite de tamaño. Sin el estado y sin el
+        // cuerpo no hay forma de diagnosticarlo desde el navegador.
+        peticion.addEventListener("load", () => {
+          if (peticion.status >= 200 && peticion.status < 300) return resolver();
+          const fallo = new Error(`HTTP ${peticion.status}`);
+          fallo.estado = peticion.status;
+          fallo.cuerpo = (peticion.responseText || "").slice(0, 300);
+          rechazar(fallo);
+        });
         peticion.addEventListener("error", () => rechazar(new Error("red")));
         peticion.addEventListener("abort", () => rechazar(new Error("cancelado")));
         peticion.send(this.archivo);
