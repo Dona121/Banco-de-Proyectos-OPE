@@ -44,6 +44,21 @@ def proyectos_visibles(user):
     return qs.none()
 
 
+def ajustes_de_plazo(actividad):
+    """Historia de los cambios de plazo de una actividad, la más reciente primero.
+
+    **Sin guarda propia, y es deliberado.** Quien puede abrir el detalle ya pasó
+    por `actividades_visibles`, que restringe a los involucrados: el director
+    del proyecto, su coordinador y el formulador asignado (más el rol de solo
+    lectura y el administrador, que ven todo por diseño). Una segunda
+    comprobación aquí sería un segundo sitio que mantener en sincronía con el
+    primero, y de esos ya han salido bugs en este repositorio.
+    """
+    from cuentas.models import AjusteDePlazo
+
+    return AjusteDePlazo.de(actividad)
+
+
 def con_seguimiento(qs):
     """Añade a cada proyecto el resumen que pinta su tarjeta.
 

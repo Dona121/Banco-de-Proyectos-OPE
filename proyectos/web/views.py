@@ -306,6 +306,9 @@ class ActividadDetailView(ModuloProyectosRequeridoMixin, DetailView):
             es_coordinador(user) and actividad.proyecto.asignado_a_id == user.id
         ) or user.is_superuser
         ctx["puede_editar"] = selectors.puede_editar_actividad(user, actividad)
+        # Historia de los cambios de plazo: la ven todos los involucrados, que
+        # son exactamente los que `actividades_visibles` deja llegar aquí.
+        ctx["ajustes"] = selectors.ajustes_de_plazo(actividad)
         ctx["subactividad_form"] = SubactividadForm()
         ctx["breadcrumbs"] = [
             ("Proyectos", reverse("web:proyectos")),
@@ -403,6 +406,9 @@ class ActividadUpdateView(GestionRequeridoMixin, UpdateView):
         return obj
 
     def form_valid(self, form):
+        # Antes de guardar, para que el rastro del cambio de plazo sepa quién
+        # lo hizo: la señal que lo escribe no ve la petición.
+        services.registrar_quien_ajusta(form.instance, self.request.user)
         messages.success(self.request, "Actividad actualizada.")
         return super().form_valid(form)
 

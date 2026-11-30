@@ -106,6 +106,35 @@
       </dl>
     </div>
 
+    {% comment %}Historia de los cambios de plazo, solo lectura. Aparece únicamente si hubo alguno: una actividad cuyo plazo nunca se movió no tiene nada que contar y la tarjeta solo ocuparía sitio. No lleva guarda propia porque quien llega a esta página ya pasó por `actividades_visibles`, que restringe a los involucrados.{% endcomment %}
+    {% if ajustes %}
+    <div class="card p-5">
+      <h3 class="font-head font-semibold text-slate-800 mb-1">Cambios de plazo</h3>
+      <p class="text-xs text-slate-400 mb-3">
+        La fecha de entrega se movió {{ ajustes|length }} {{ ajustes|length|pluralize:"vez,veces" }}.
+      </p>
+      <ul class="divide-y">
+        {% for a in ajustes %}
+        <li class="py-3">
+          <div class="flex items-center gap-2 text-sm">
+            <span class="text-slate-400">{{ a.vencimiento_anterior|date:"d M Y" }}</span>
+            <span class="text-slate-300">&rarr;</span>
+            <span class="font-medium text-slate-700">{{ a.vencimiento_nuevo|date:"d M Y" }}</span>
+          </div>
+          <p class="mt-1 text-xs {% if a.amplia_el_plazo %}text-slate-500{% else %}text-rojo{% endif %}">
+            {% if a.amplia_el_plazo %}Se amplió{% else %}Se acortó{% endif %}
+            {{ a.magnitud_en_dias }} día{{ a.magnitud_en_dias|pluralize }}
+          </p>
+          <p class="mt-1 text-xs text-slate-400 leading-snug">
+            {% if a.usuario %}{{ a.usuario.get_full_name|default:a.usuario.username }}{% else %}Autor no registrado{% endif %}
+            · {{ a.fecha_creacion|naturaltime }}
+          </p>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+
     <div class="card p-5">
       <h3 class="font-head font-semibold text-slate-800 mb-3">Subactividades</h3>
       <ul class="space-y-2">

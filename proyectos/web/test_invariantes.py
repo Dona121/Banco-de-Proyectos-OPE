@@ -16,6 +16,7 @@ from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
 from django.test import TestCase
+from django.urls import reverse
 from django.utils import timezone
 
 from contenido.models import (
@@ -976,3 +977,169 @@ class CleanDeModeloSinCamposTest(Base):
                 if not any("ModeloValidado" in c.__name__ for c in mro):
                     sin_guarda.append(nombre)
         self.assertEqual(sin_guarda, [], f"sin guarda: {sin_guarda}")
+
+
+class RastroDeAjustesDePlazoTest(Base):
+    """Mover el plazo de una actividad tiene que dejar constancia.
+
+    `Actividades` guarda solo la fecha vigente, así que un ajuste borraba la
+    anterior sin dejar nada y después no se podía saber si una entrega llegó
+    tarde contra el plazo original o si el plazo se amplió para que llegara a
+    tiempo. El rastro vive en `cuentas.models.AjusteDePlazo` porque
+    `contenido/models.py` es definitivo.
+
+    Se escribe por **señal** y no en la vista a propósito: tiene que quedar
+    constancia de todo lo que pase por el ORM, el admin y el shell incluidos.
+    """
+
+    def _mover(self, act, dias, usuario=None):
+        from web import services
+
+        if usuario is not None:
+            services.registrar_quien_ajusta(act, usuario)
+        act.fecha_vencimiento = act.fecha_vencimiento + timedelta(days=dias)
+        act.save()
+        return act
+
+    def test_ampliar_el_plazo_deja_la_fecha_anterior(self):
+        from cuentas.models import AjusteDePlazo
+
+        act = self._act()
+        antes = act.fecha_vencimiento
+        self._mover(act, 5, usuario=self.director)
+
+        ajuste = AjusteDePlazo.de(act).get()
+        self.assertEqual(ajuste.vencimiento_anterior, antes)
+        self.assertEqual(ajuste.vencimiento_nuevo, act.fecha_vencimiento)
+        self.assertEqual(ajuste.usuario, self.director)
+        self.assertEqual(ajuste.dias_movidos, 5)
+        self.assertTrue(ajuste.amplia_el_plazo)
+        self.assertIsNotNone(ajuste.fecha_creacion)
+
+    def test_acortar_el_plazo_tambien_queda(self):
+        from cuentas.models import AjusteDePlazo
+
+        act = self._act()
+        self._mover(act, -2, usuario=self.coord)
+        ajuste = AjusteDePlazo.de(act).get()
+        self.assertEqual(ajuste.dias_movidos, -2)
+        self.assertFalse(ajuste.amplia_el_plazo)
+
+    def test_cada_ajuste_es_una_fila(self):
+        from cuentas.models import AjusteDePlazo
+
+        act = self._act()
+        self._mover(act, 3, usuario=self.director)
+        self._mover(act, 4, usuario=self.coord)
+        ajustes = list(AjusteDePlazo.de(act))
+        self.assertEqual(len(ajustes), 2)
+        # El más reciente primero, y las fechas encadenan sin huecos.
+        self.assertEqual(ajustes[0].vencimiento_anterior, ajustes[1].vencimiento_nuevo)
+
+    def test_guardar_sin_tocar_las_fechas_no_deja_rastro(self):
+        """El flujo guarda la actividad en cada transición: no debe ensuciarlo."""
+        from cuentas.models import AjusteDePlazo
+
+        act, entrega = self._entregada()   # abre, documenta y entrega
+        services.registrar_revision(
+            entrega, self.coord, Resultado.AJUSTES, "corrige"
+        )
+        act.refresh_from_db()
+        self.assertEqual(
+            AjusteDePlazo.objects.filter(actividad=act).count(), 0,
+            "un cambio de estado dejó un ajuste de plazo que no existió",
+        )
+
+    def test_un_guardado_sin_actor_deja_la_fila_sin_autor(self):
+        """Desde el shell o un comando no hay usuario, y la fila igual se escribe.
+
+        Preferir una fila sin nombre a ninguna fila: lo que no se puede perder
+        es que el plazo se movió.
+        """
+        from cuentas.models import AjusteDePlazo
+
+        act = self._act()
+        self._mover(act, 1)  # sin usuario
+        ajuste = AjusteDePlazo.de(act).get()
+        self.assertIsNone(ajuste.usuario)
+
+    def test_el_rastro_sobrevive_al_borrado_del_usuario(self):
+        """Un rastro de auditoría no debe bloquear la limpieza de usuarios."""
+        from cuentas.models import AjusteDePlazo
+
+        quien = self._user("efimero", "Director")
+        act = self._act()
+        self._mover(act, 2, usuario=quien)
+        quien.delete()
+        ajuste = AjusteDePlazo.de(act).get()
+        self.assertIsNone(ajuste.usuario, "el autor no se puso a nulo")
+        self.assertEqual(ajuste.dias_movidos, 2, "se perdió el rastro")
+
+    def test_la_vista_de_edicion_registra_quien_ajusto(self):
+        from cuentas.models import AjusteDePlazo
+
+        act = self._act()
+        antes = act.fecha_vencimiento
+        nueva = antes + timedelta(days=10)
+        self.client.force_login(self.director)
+        r = self.client.post(
+            reverse("web:actividad_editar", kwargs={"pk": act.pk}),
+            {
+                "nombre": act.nombre,
+                "fecha_programada": act.fecha_programada.strftime("%Y-%m-%dT%H:%M"),
+                "fecha_vencimiento": nueva.strftime("%Y-%m-%dT%H:%M"),
+            },
+        )
+        self.assertIn(r.status_code, (200, 302))
+        ajuste = AjusteDePlazo.de(act).get()
+        self.assertEqual(ajuste.usuario, self.director)
+        self.assertEqual(ajuste.vencimiento_anterior, antes)
+
+    def test_el_admin_tambien_registra_y_con_autor(self):
+        """El admin no puede cambiar plazos sin dejar rastro ni sin nombre."""
+        from django.contrib import admin as djadmin
+
+        from cuentas.models import AjusteDePlazo
+        from cuentas.trazabilidad import ATRIBUTO_ACTOR
+
+        act = self._act()
+        antes = act.fecha_vencimiento
+        opciones = djadmin.site._registry[Actividades]
+        peticion = type("P", (), {"user": self.director, "method": "POST"})()
+        act.fecha_vencimiento = antes + timedelta(days=7)
+        opciones.save_model(peticion, act, None, True)
+
+        ajuste = AjusteDePlazo.de(act).get()
+        self.assertEqual(ajuste.usuario, self.director)
+        self.assertEqual(ajuste.vencimiento_anterior, antes)
+        self.assertTrue(hasattr(act, ATRIBUTO_ACTOR))
+
+    def test_todo_admin_que_edite_las_fechas_lleva_el_mixin(self):
+        """Igual que las pruebas de extensiones y de `clean()`: el hueco no se
+        reabre en silencio. Un admin nuevo sobre `Actividades` o un inline que
+        exponga sus fechas tiene que llevar el marcado del actor, o esto falla.
+        """
+        from django.contrib import admin as djadmin
+
+        CAMPOS = {"fecha_programada", "fecha_vencimiento"}
+
+        def edita_fechas(obj, modelo):
+            if modelo is not Actividades:
+                return False
+            campos = getattr(obj, "fields", None)
+            # Sin `fields` declarados, el admin genera todos: incluye las fechas.
+            return campos is None or bool(CAMPOS & set(campos))
+
+        sin_actor = []
+        for modelo, opciones in djadmin.site._registry.items():
+            objetivos = []
+            if edita_fechas(opciones, modelo):
+                objetivos.append((modelo.__name__, opciones))
+            for inline in getattr(opciones, "inlines", None) or []:
+                if edita_fechas(inline, inline.model):
+                    objetivos.append((f"{modelo.__name__}>{inline.__name__}", opciones))
+            for nombre, dueno in objetivos:
+                mro = getattr(dueno, "__mro__", None) or type(dueno).__mro__
+                if not any("ActorDelAjuste" in c.__name__ for c in mro):
+                    sin_actor.append(nombre)
+        self.assertEqual(sin_actor, [], f"sin marcado del actor: {sin_actor}")

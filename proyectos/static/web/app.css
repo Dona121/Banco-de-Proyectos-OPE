@@ -29,7 +29,26 @@
 
 * { -webkit-tap-highlight-color: transparent; }
 html { scroll-behavior: smooth; }
-body { background: #f6f8fa; }
+/* Texto más nítido. Tres piezas, y cada una hace algo distinto:
+
+   - El suavizado de WebKit/Firefox afina el trazo en **macOS**. En Windows el
+     sistema usa su propio ClearType y **los ignora**: desde Windows este trozo
+     no cambia nada. Se deja porque beneficia a quien entre desde un Mac y no
+     cuesta nada.
+   - `letter-spacing` ligeramente negativo en el cuerpo: Open Sans a 14-15 px se
+     ve algo suelto, y apretarlo un pelo hace que las palabras se lean como
+     bloques en vez de letras sueltas. Es **lo único de los tres que se nota en
+     Windows**. Los títulos ya traían su propio -.01em y lo conservan, porque su
+     regla es más específica.
+   - `font-kerning` asienta las parejas de letras (la "av" de "avance", por
+     ejemplo). Efecto pequeño pero gratis. */
+body {
+  background: #f6f8fa;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-kerning: normal;
+  letter-spacing: -.006em;
+}
 ::selection { background: rgba(16, 157, 57, .18); }
 h1, h2, h3, h4, .font-head { font-family: "Montserrat", system-ui, sans-serif; letter-spacing: -.01em; }
 
@@ -95,7 +114,7 @@ h1, h2, h3, h4, .font-head { font-family: "Montserrat", system-ui, sans-serif; l
 
 /* Tarjetas --------------------------------------------------------------- */
 .card {
-  background: #fff; border: 1px solid var(--line); border-radius: 1rem;
+  background: #fff; border: 1px solid var(--line); border-radius: .75rem;
   box-shadow: var(--shadow-card);
 }
 /* Sin efecto de "levantar" la tarjeta al pasar el mouse: se quitó por decisión de
@@ -103,7 +122,7 @@ h1, h2, h3, h4, .font-head { font-family: "Montserrat", system-ui, sans-serif; l
 
 /* KPI con franja de acento ------------------------------------------------ */
 .kpi { position: relative; overflow: hidden; }
-.kpi::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--brand); border-radius: 1rem 0 0 1rem; }
+.kpi::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--brand); border-radius: .75rem 0 0 .75rem; }
 .kpi.kpi-azul::before { background: var(--azul); }
 .kpi.kpi-rojo::before { background: var(--rojo); }
 .kpi.kpi-ambar::before { background: var(--ambar); }
@@ -128,7 +147,7 @@ h1, h2, h3, h4, .font-head { font-family: "Montserrat", system-ui, sans-serif; l
   background: var(--brand); transition: width .5s cubic-bezier(.21,.7,.35,1); }
 
 /* Tablas ------------------------------------------------------------------ */
-.table-wrap { overflow-x: auto; border-radius: 1rem; }
+.table-wrap { overflow-x: auto; border-radius: .75rem; }
 table.data { width: 100%; border-collapse: collapse; font-size: .875rem; }
 table.data thead th { text-align: left; font-weight: 600; color: #64748b; font-size: .7rem;
   text-transform: uppercase; letter-spacing: .04em; padding: .7rem .95rem; border-bottom: 1px solid #eef2f6; background: #fcfdfe; }

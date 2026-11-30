@@ -23,6 +23,62 @@ def _olvidar_extensiones(**kwargs):
     limpiar_cache_de_extensiones()
 
 
+# Campos de fecha cuyo cambio deja rastro.
+_CAMPOS_DE_PLAZO = ("fecha_programada", "fecha_vencimiento")
+
+
+def _recordar_plazo_anterior(sender, instance, **kwargs):
+    """Guarda en el objeto las fechas que había ANTES de este guardado.
+
+    Hay que leerlas en `pre_save` porque en `post_save` ya se perdieron: la fila
+    de la base tiene las nuevas. El registro se escribe después, en `post_save`,
+    para que no quede rastro de un guardado que falló.
+    """
+    if kwargs.get("raw") or not instance.pk:
+        return  # alta nueva o restauración de respaldo: no hay plazo anterior
+    # Si el guardado declara qué campos toca y ninguno es una fecha, no hace
+    # falta ir a la base: así los guardados del flujo (que solo mueven `estado`)
+    # no pagan una consulta extra por este rastro.
+    campos = kwargs.get("update_fields")
+    if campos is not None and not set(campos) & set(_CAMPOS_DE_PLAZO):
+        return
+    setattr(
+        instance, "_plazo_anterior",
+        sender.objects.filter(pk=instance.pk).values(*_CAMPOS_DE_PLAZO).first(),
+    )
+
+
+def _registrar_ajuste_de_plazo(sender, instance, created, **kwargs):
+    """Escribe el rastro si alguna de las dos fechas cambió.
+
+    Va por señal y no en la vista a propósito: así queda constancia de **todo**
+    lo que pase por el ORM, incluido el admin, el shell y un comando de gestión.
+    Poner la regla solo en la vista de edición habría dejado el admin cambiando
+    plazos sin dejar nada, que es el mismo hueco que ya se cerró dos veces con
+    las subidas y con la validación de los modelos.
+
+    No cubre `bulk_create`, `queryset.update()` ni el SQL crudo, que no emiten
+    esta señal: ahí no hay rastro posible sin tocar `models.py`.
+    """
+    anterior = instance.__dict__.pop("_plazo_anterior", None)
+    if kwargs.get("raw") or created or not anterior:
+        return
+    if all(anterior[c] == getattr(instance, c) for c in _CAMPOS_DE_PLAZO):
+        return  # se guardó la actividad, pero las fechas son las mismas
+    from .models import AjusteDePlazo
+
+    from .trazabilidad import ATRIBUTO_ACTOR
+
+    AjusteDePlazo.objects.create(
+        actividad=instance,
+        usuario=getattr(instance, ATRIBUTO_ACTOR, None),
+        vencimiento_anterior=anterior["fecha_vencimiento"],
+        vencimiento_nuevo=instance.fecha_vencimiento,
+        programada_anterior=anterior["fecha_programada"],
+        programada_nueva=instance.fecha_programada,
+    )
+
+
 class CuentasConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
     name = "cuentas"
@@ -49,3 +105,21 @@ class CuentasConfig(AppConfig):
                 sender=ExtensionArchivo,
                 dispatch_uid=f"cuentas.limpiar_cache_de_extensiones.{nombre}",
             )
+
+        # Rastro de los cambios de plazo de una actividad. Dos señales porque el
+        # valor anterior solo se puede leer antes del guardado, y la fila solo
+        # debe escribirse si el guardado llegó a ocurrir.
+        from django.db.models.signals import pre_save
+
+        from contenido.models import Actividades
+
+        pre_save.connect(
+            _recordar_plazo_anterior,
+            sender=Actividades,
+            dispatch_uid="cuentas.recordar_plazo_anterior",
+        )
+        post_save.connect(
+            _registrar_ajuste_de_plazo,
+            sender=Actividades,
+            dispatch_uid="cuentas.registrar_ajuste_de_plazo",
+        )

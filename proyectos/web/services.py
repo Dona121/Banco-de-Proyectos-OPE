@@ -51,6 +51,22 @@ def crear_entrega(actividad, usuario, comentario):
     return entrega
 
 
+def registrar_quien_ajusta(actividad, usuario):
+    """Marca quién está cambiando la actividad, para el rastro del plazo.
+
+    La señal que escribe el rastro (`cuentas/apps.py`) no puede saber quién
+    actúa: no ve la petición. Esto se lo dice, y quien tenga el usuario a mano
+    (la vista de edición, el admin) lo llama antes de guardar.
+
+    El rastro se escribe igual sin esto, con el autor vacío: el hecho de que el
+    plazo se movió es lo que no se puede perder, y una fila sin nombre informa
+    más que ninguna fila.
+    """
+    from cuentas.trazabilidad import marcar_actor
+
+    return marcar_actor(actividad, usuario)
+
+
 @transaction.atomic
 def realizar_entrega(entrega, usuario):
     """Envía la entrega a revisión: la congela y pone la actividad En revisión.

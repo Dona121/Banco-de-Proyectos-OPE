@@ -17,7 +17,74 @@ subido es `4fdbc8a` (2026-10-07).
 
 ---
 
-### 2026-11-12
+### 2026-11-30
+
+#### Mover el plazo de una actividad ahora deja rastro
+
+| Antes | Ahora |
+|---|---|
+| `Actividades` guarda solo la fecha vigente, así que ampliar un plazo **borraba el anterior sin dejar nada**. Después no se podía responder a lo que de verdad se pregunta: si una entrega llegó tarde contra el plazo original, o si el plazo se amplió para que llegara a tiempo. El sistema contaba las dos cosas igual. | `cuentas.models.AjusteDePlazo` conserva cada cambio: la actividad, quién lo hizo, cuándo, y las cuatro fechas (vencimiento y programada, antes y después). Migración `cuentas/0004`. |
+
+Vive en `cuentas` porque `contenido/models.py` es definitivo, igual que
+`ExtensionArchivo` y `AdjuntoDeRevision`, y referencia la actividad por cadena
+para no importar `contenido` desde ahí.
+
+**Se registra por señal, no en la vista.** Así deja constancia de todo lo que
+pase por el ORM, el admin y el shell incluidos. Ponerlo solo en la vista de
+edición habría dejado el admin moviendo plazos sin rastro, que es el mismo hueco
+que ya se cerró dos veces (las subidas y la validación de los modelos). Son dos
+señales porque el valor anterior solo se puede leer **antes** de guardar, y la
+fila solo debe escribirse si el guardado llegó a ocurrir.
+
+**Quién lo hizo llega por un canal aparte**, porque una señal no ve la petición:
+`cuentas/trazabilidad.py` lo marca en el objeto, la vista lo pide a través del
+servicio y el admin lo lleva con un mixin que cubre sus **dos** caminos de
+guardado (`save_model` y `save_formset`, el segundo por el inline de actividades
+dentro de un proyecto). Una prueba recorre `admin.site._registry` y falla si un
+admin que exponga esas fechas se queda sin el marcado.
+
+Tres decisiones que no se explican solas:
+
+- **El autor puede quedar vacío, a propósito.** Un guardado desde el shell o un
+  comando no tiene actor, y vale más una fila sin nombre que ninguna fila: que
+  el plazo se movió es el dato que no se puede perder.
+- **Borrar el usuario no borra el rastro** (`SET_NULL`, no `PROTECT`): una
+  auditoría no debe bloquear la limpieza de usuarios, solo sobrevivirla.
+- **Guardar la actividad sin tocar las fechas no deja rastro**, para que los
+  cambios de estado del flujo no ensucien la bitácora. Y si el guardado declara
+  `update_fields` sin fechas, ni se consulta la base.
+
+#### Se ve donde se decide
+
+En el detalle de la actividad, columna lateral, debajo del plazo vigente: cada
+cambio con sus dos fechas, si se amplió o se acortó y cuántos días, quién y
+cuándo. Solo lectura, y solo aparece si hubo algún ajuste.
+
+**Sin guarda propia, y es deliberado.** Quien llega a esa página ya pasó por
+`actividades_visibles`, que restringe a los involucrados: el director del
+proyecto, su coordinador y el formulador asignado (más el administrador y el rol
+`Consulta`, que ven todo por diseño). Una segunda comprobación habría sido un
+segundo sitio que mantener en sincronía. La prueba lo verifica por donde importa:
+un formulador ajeno recibe **404**, no una tarjeta oculta.
+
+También hay un inline de solo lectura en el admin de la actividad.
+
+#### Ajustes visuales
+
+| Qué | Antes | Ahora |
+|---|---|---|
+| Esquina de las tarjetas | `1rem` | **`.75rem`**, un paso en la propia escala del sistema (`rounded-2xl` → `rounded-xl`). Cambian con ella `.table-wrap` (va **dentro** de una tarjeta: con más radio que su contenedor la esquina interior se ve más redonda que la exterior) y la franja de `.kpi` (asoma si no coincide) |
+| Nitidez del texto | sin reglas | Suavizado de WebKit/Firefox, `font-kerning` y `letter-spacing: -.006em` en el cuerpo |
+
+⚠️ Del texto conviene saber que **el suavizado no hace nada en Windows**: el
+sistema usa su propio ClearType y lo ignora. Lo único que se nota ahí es el
+tracking. El dial que de verdad mueve la percepción de nitidez en Windows es el
+**contraste** de los grises apagados (139 usos de `text-slate-400`), y se puede
+retocar en un solo sitio porque `app.css` carga después de `tailwind.css`: queda
+anotado como pendiente, no aplicado.
+
+Suite: de 421 a 437 pruebas, todas en verde.
+
 
 Una persona no podía subir un archivo de más de 60 MB: le salía "La subida se
 interrumpió. Revisa tu conexión". La pregunta era si había algún tiempo límite

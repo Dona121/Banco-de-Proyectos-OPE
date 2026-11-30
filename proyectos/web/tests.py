@@ -1285,3 +1285,97 @@ class TarjetaDeProyectoTest(ReglaBBaseTest):
         html = self.client.get(reverse("web:proyectos")).content.decode()
         self.assertIn("Sin actividades aún", html)
         self.assertIn("Sin entregas", html)
+
+
+class HistoriaDePlazoEnElDetalleTest(ReglaBBaseTest):
+    """La historia de cambios de plazo, en el detalle de la actividad.
+
+    La ven los involucrados, que son exactamente los que `actividades_visibles`
+    deja llegar a la página: el director del proyecto, su coordinador y el
+    formulador asignado. No hay una guarda aparte a propósito: sería un segundo
+    sitio que mantener en sincronía con el alcance.
+    """
+
+    def _con_un_ajuste(self, dias=7):
+        act = self._actividad(self.form)
+        antes = act.fecha_vencimiento
+        services.registrar_quien_ajusta(act, self.director)
+        act.fecha_vencimiento = antes + timedelta(days=dias)
+        act.save()
+        return act, antes
+
+    def _html(self, usuario, act):
+        self.client.force_login(usuario)
+        r = self.client.get(reverse("web:actividad_detalle", kwargs={"pk": act.pk}))
+        self.assertEqual(r.status_code, 200)
+        return r.content.decode()
+
+    def test_la_ven_los_tres_involucrados(self):
+        act, antes = self._con_un_ajuste()
+        for quien, usuario in (("director", self.director),
+                               ("coordinador", self.coord),
+                               ("formulador asignado", self.form)):
+            with self.subTest(rol=quien):
+                html = self._html(usuario, act)
+                self.assertIn("Cambios de plazo", html)
+                self.assertIn("Se amplió", html)
+                self.assertIn("7 días", html)
+                self.assertIn(
+                    self.director.username, html,
+                    "no se dice quién hizo el ajuste",
+                )
+
+    def test_un_formulador_ajeno_no_llega_ni_a_la_pagina(self):
+        """El alcance ya lo impide: no es que se oculte la tarjeta."""
+        act, _ = self._con_un_ajuste()
+        ajeno = self._user("ajeno", "Formulador")
+        self.client.force_login(ajeno)
+        r = self.client.get(reverse("web:actividad_detalle", kwargs={"pk": act.pk}))
+        self.assertEqual(r.status_code, 404)
+
+    def test_sin_ajustes_no_se_pinta_la_tarjeta(self):
+        act = self._actividad(self.form)
+        html = self._html(self.director, act)
+        self.assertNotIn("Cambios de plazo", html)
+
+    def test_acortar_el_plazo_se_redacta_sin_signo_negativo(self):
+        act, _ = self._con_un_ajuste(dias=-3)
+        html = self._html(self.coord, act)
+        self.assertIn("Se acortó", html)
+        self.assertIn("3 días", html)
+        self.assertNotIn("-3 día", html)
+
+    def test_un_ajuste_sin_autor_no_deja_el_nombre_en_blanco(self):
+        act = self._actividad(self.form)
+        act.fecha_vencimiento = act.fecha_vencimiento + timedelta(days=2)
+        act.save()   # sin pasar por el servicio: no hay actor
+        html = self._html(self.director, act)
+        self.assertIn("Autor no registrado", html)
+
+    def test_varios_ajustes_salen_del_mas_reciente_al_mas_antiguo(self):
+        act, _ = self._con_un_ajuste(dias=5)
+        services.registrar_quien_ajusta(act, self.coord)
+        act.fecha_vencimiento = act.fecha_vencimiento + timedelta(days=9)
+        act.save()
+        html = self._html(self.director, act)
+        self.assertIn("se movió 2 veces", html)
+        self.assertLess(
+            html.index("9 días"), html.index("5 días"),
+            "el ajuste más reciente no aparece primero",
+        )
+
+    def test_la_tarjeta_no_cuesta_consultas_por_fila(self):
+        """`AjusteDePlazo.de` trae el autor cargado: una consulta, no una por fila."""
+        act, _ = self._con_un_ajuste()
+        for i in range(4):
+            services.registrar_quien_ajusta(act, self.coord)
+            act.fecha_vencimiento = act.fecha_vencimiento + timedelta(days=1)
+            act.save()
+        self.client.force_login(self.director)
+        with CaptureQueriesContext(connection) as capturadas:
+            r = self.client.get(reverse("web:actividad_detalle", kwargs={"pk": act.pk}))
+        self.assertEqual(r.status_code, 200)
+        self.assertLess(
+            len(capturadas), 25,
+            f"el detalle hizo {len(capturadas)} consultas con 5 ajustes",
+        )

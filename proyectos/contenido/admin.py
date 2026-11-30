@@ -13,6 +13,8 @@ from django.utils.translation import gettext_lazy as _
 
 from unfold.admin import ModelAdmin, StackedInline, TabularInline
 
+from cuentas.models import AjusteDePlazo
+from cuentas.trazabilidad import ActorDelAjusteAdminMixin
 from cuentas.formularios import (
     ModeloValidadoAdminMixin,
     ModeloValidadoInlineMixin,
@@ -70,6 +72,26 @@ class ActividadEntregaInline(ModeloValidadoInlineMixin, TabularInline):
     show_change_link = True
 
 
+class AjusteDePlazoInline(TabularInline):
+    """Rastro de los cambios de plazo. Solo lectura: una bitácora no se reescribe.
+
+    Está aquí para que el cambio y su historia se vean en la misma pantalla: es
+    donde se mira cuando hay que decidir si una entrega llegó tarde o si el
+    plazo se amplió.
+    """
+
+    model = AjusteDePlazo
+    extra = 0
+    can_delete = False
+    fields = ("fecha_creacion", "usuario", "vencimiento_anterior",
+              "vencimiento_nuevo", "programada_anterior", "programada_nueva")
+    readonly_fields = fields
+    ordering = ("-fecha_creacion",)
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
 class DocumentosInline(ArchivoValidadoInlineMixin, TabularInline):
     model = Documentos
     extra = 0
@@ -88,7 +110,7 @@ class RevisionInline(ModeloValidadoInlineMixin, StackedInline):
 # Proyectos
 # --------------------------------------------------------------------------- #
 @admin.register(Proyectos)
-class ProyectosAdmin(ModelAdmin):
+class ProyectosAdmin(ActorDelAjusteAdminMixin, ModelAdmin):
     list_display = ("nombre", "creador_por", "asignado_a", "fecha_creacion")
     search_fields = ("nombre", "creador_por__username", "asignado_a__username")
     list_filter = ("fecha_creacion",)
@@ -106,7 +128,9 @@ class ProyectosAdmin(ModelAdmin):
 # Actividades
 # --------------------------------------------------------------------------- #
 @admin.register(Actividades)
-class ActividadesAdmin(ModeloValidadoAdminMixin, ModelAdmin):
+class ActividadesAdmin(
+    ActorDelAjusteAdminMixin, ModeloValidadoAdminMixin, ModelAdmin
+):
     list_display = ("nombre", "proyecto", "asignado_a", "estado_badge", "fecha_vencimiento")
     list_filter = (("estado", ChoicesDropdownFilter), ("proyecto", RelatedDropdownFilter),
                    "fecha_vencimiento")
@@ -114,7 +138,7 @@ class ActividadesAdmin(ModeloValidadoAdminMixin, ModelAdmin):
     ordering = ("-fecha_creacion",)
     autocomplete_fields = ("proyecto", "asignado_por", "asignado_a")
     readonly_fields = ("fecha_creacion", "fecha_actualizacion")
-    inlines = (SubactividadesInline, ActividadEntregaInline)
+    inlines = (SubactividadesInline, ActividadEntregaInline, AjusteDePlazoInline)
     actions = ("marcar_en_revision", "marcar_aprobada", "marcar_ajustes")
     fieldsets = (
         (_("Actividad"), {"fields": ("proyecto", "nombre", "estado")}),
