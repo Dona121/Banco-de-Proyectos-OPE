@@ -1379,3 +1379,134 @@ class HistoriaDePlazoEnElDetalleTest(ReglaBBaseTest):
             len(capturadas), 25,
             f"el detalle hizo {len(capturadas)} consultas con 5 ajustes",
         )
+
+
+class UltimaRevisionEnLaTarjetaTest(ReglaBBaseTest):
+    """La fecha de la última revisión, debajo de la última entrega.
+
+    Las dos juntas son las que dicen de quién es la pelota: una entrega
+    reciente sin revisión posterior significa que alguien está esperando, y con
+    una sola de las dos fechas eso no se distingue de "está al día".
+    """
+
+    def _tarjeta(self):
+        return selectors.con_seguimiento(
+            selectors.proyectos_visibles(self.director)
+        ).get(pk=self.proyecto.pk)
+
+    def test_entregado_y_sin_revisar_deja_la_revision_vacia(self):
+        """El caso que motiva la columna: hay entrega y nadie ha mirado."""
+        self._entrega(self.form)
+        p = self._tarjeta()
+        self.assertIsNotNone(p.ultima_entrega)
+        self.assertIsNone(p.ultima_revision, "se contó una revisión que no existe")
+
+    def test_al_revisar_queda_la_fecha(self):
+        act, entrega = self._entrega(self.form)
+        revision = services.registrar_revision(
+            entrega, self.coord, Revisiones.ResultadoRevision.AJUSTES, "corrige"
+        )
+        p = self._tarjeta()
+        self.assertEqual(p.ultima_revision, revision.fecha_creacion)
+
+    def test_con_varias_revisiones_queda_la_mas_reciente(self):
+        act1, e1 = self._entrega(self.form)
+        primera = services.registrar_revision(
+            e1, self.coord, Revisiones.ResultadoRevision.AJUSTES, "corrige"
+        )
+        act2, e2 = self._entrega(self.form)
+        segunda = services.registrar_revision(
+            e2, self.coord, Revisiones.ResultadoRevision.APROBADA, "ok"
+        )
+        p = self._tarjeta()
+        self.assertEqual(p.ultima_revision, max(primera.fecha_creacion,
+                                                segunda.fecha_creacion))
+
+    def test_un_borrador_abierto_no_cuenta_como_revision(self):
+        self._borrador(self.form)
+        p = self._tarjeta()
+        self.assertIsNone(p.ultima_revision)
+        self.assertIsNone(p.ultima_entrega)
+
+    def test_el_join_nuevo_no_infla_los_conteos(self):
+        """El riesgo que introduce esta anotación.
+
+        `ultima_revision` añade un JOIN más sobre la misma rama, así que las
+        filas de cada proyecto se multiplican todavía más. Sin `distinct=True`
+        en cada `Count`, los conteos por estado saldrían multiplicados. Este es
+        el escenario que lo destapa: dos actividades, tres entregas y dos
+        revisiones repartidas.
+        """
+        act1, e1 = self._entrega(self.form)
+        services.registrar_revision(
+            e1, self.coord, Revisiones.ResultadoRevision.AJUSTES, "corrige"
+        )
+        act1.refresh_from_db()
+        e2 = services.crear_entrega(act1, self.form, "v2")
+        self._documento(e2)
+        services.realizar_entrega(e2, self.form)
+        act2, e3 = self._entrega(self.coord2)
+        services.registrar_revision(
+            e3, self.director, Revisiones.ResultadoRevision.APROBADA, "ok"
+        )
+
+        p = self._tarjeta()
+        self.assertEqual(p.n_actividades, 2)
+        self.assertEqual(
+            p.n_pendiente + p.n_revision + p.n_ajustes + p.n_aprobada, 2,
+            "los conteos por estado no suman el total de actividades",
+        )
+        self.assertEqual(p.n_aprobada, 1)
+        self.assertIsNotNone(p.ultima_revision)
+
+    def test_la_tarjeta_pinta_las_dos_fechas(self):
+        act, entrega = self._entrega(self.form)
+        services.registrar_revision(
+            entrega, self.coord, Revisiones.ResultadoRevision.AJUSTES, "corrige"
+        )
+        self.client.force_login(self.director)
+        html = self.client.get(reverse("web:proyectos")).content.decode()
+        self.assertIn("Última entrega", html)
+        self.assertIn("Última revisión", html)
+        self.assertNotIn("Sin revisar todavía", html)
+
+    def test_la_tarjeta_avisa_cuando_falta_revisar(self):
+        self._entrega(self.form)
+        self.client.force_login(self.director)
+        html = self.client.get(reverse("web:proyectos")).content.decode()
+        self.assertIn("Última entrega", html)
+        self.assertIn("Sin revisar todavía", html)
+
+    def test_sin_entregas_no_se_pinta_la_linea_de_revision(self):
+        """Sin nada entregado, hablar de revisión solo ocupa sitio."""
+        self._actividad(self.form)
+        self.client.force_login(self.director)
+        html = self.client.get(reverse("web:proyectos")).content.decode()
+        self.assertNotIn("Sin revisar todavía", html)
+        self.assertNotIn("Última revisión", html)
+
+    def test_el_listado_sigue_sin_coste_por_tarjeta(self):
+        for i in range(5):
+            otro = Proyectos.objects.create(
+                nombre=f"P{i}", creador_por=self.director, asignado_a=self.coord
+            )
+            act = Actividades.objects.create(
+                proyecto=otro, nombre="a", fecha_programada=timezone.now(),
+                fecha_vencimiento=timezone.now() + timedelta(days=2),
+                estado=Estado.PENDIENTE, asignado_por=self.director,
+                asignado_a=self.form,
+            )
+            e = services.crear_entrega(act, self.form, "v1")
+            self._documento(e)
+            services.realizar_entrega(e, self.form)
+            services.registrar_revision(
+                e, self.coord, Revisiones.ResultadoRevision.APROBADA, "ok"
+            )
+        self.client.force_login(self.director)
+        with CaptureQueriesContext(connection) as capturadas:
+            r = self.client.get(reverse("web:proyectos"))
+        self.assertEqual(r.status_code, 200)
+        self.assertLess(
+            len(capturadas), 25,
+            f"el listado hizo {len(capturadas)} consultas para seis proyectos",
+        )

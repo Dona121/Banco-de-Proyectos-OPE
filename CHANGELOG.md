@@ -17,6 +17,32 @@ subido es `4fdbc8a` (2026-10-07).
 
 ---
 
+### 2026-12-01
+
+#### La tarjeta de proyecto dice también cuándo fue la última revisión
+
+| Antes | Ahora |
+|---|---|
+| La tarjeta decía cuándo fue la última entrega. Con solo ese dato, "entregaron ayer y nadie ha mirado" se ve igual que "esto está al día". | Debajo, la fecha de la última revisión, o **"Sin revisar todavía"** si hay entrega y nadie la ha revisado. Las dos juntas son las que dicen de quién es la pelota. |
+
+La línea solo aparece si hay alguna entrega: sin nada entregado, hablar de
+revisión solo ocupa sitio.
+
+Es otra anotación sobre la misma consulta, así que la lista sigue sin pagar una
+consulta por tarjeta (hay prueba que lo fija con seis proyectos). No necesita
+filtro, a diferencia de `ultima_entrega`: una `Revisiones` solo existe cuando
+alguien revisó, así que su presencia **es** la condición.
+
+⚠️ **El riesgo que introduce, y por qué tiene prueba propia.** Esta anotación
+añade un JOIN más sobre la misma rama, así que las filas de cada proyecto se
+multiplican todavía más. Sin `distinct=True` en cada `Count`, los conteos por
+estado saldrían multiplicados por el número de entregas y revisiones. La prueba
+monta el escenario que lo destapa (dos actividades, tres entregas, dos
+revisiones) y comprueba que los conteos por estado siguen sumando el total de
+actividades.
+
+Suite: de 437 a 446 pruebas, en verde.
+
 ### 2026-11-30
 
 #### Mover el plazo de una actividad ahora deja rastro

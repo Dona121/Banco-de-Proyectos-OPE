@@ -108,6 +108,12 @@ def con_seguimiento(qs):
         ultima_entrega=Max(
             "actividades__actividadentrega__fecha_actualizacion", filter=enviada
         ),
+        # La última revisión no necesita filtro: una `Revisiones` solo existe
+        # cuando alguien revisó, así que su propia presencia es la condición.
+        # Responde la otra mitad de la pregunta que contesta `ultima_entrega`:
+        # una sin la otra no distingue "entregaron y nadie ha revisado" de
+        # "esto está al día".
+        ultima_revision=Max("actividades__actividadentrega__revisiones__fecha_creacion"),
     )
 
 
